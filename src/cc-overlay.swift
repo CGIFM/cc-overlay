@@ -8,7 +8,7 @@
 //   • 收到 SIGTERM/SIGHUP/SIGINT → 优雅退出并清理 PID 文件
 //
 // 用法：
-//   cc-overlay [--alpha 0.22] [--rgb 0.30,0.95,0.40] [--label "Claude Code 已停下 · 点击恢复"]
+//   cc-overlay [--alpha 0.22] [--rgb 0.30,0.95,0.40] [--label "…"] [--sound Ping] [--no-sound]
 //
 // 编译：
 //   swiftc -O cc-overlay.swift -o cc-overlay -framework Cocoa
@@ -27,6 +27,7 @@ struct Config {
     var g: Double = 0.95
     var b: Double = 0.40
     var label: String = "Claude Code 已停下 · 点击任意处恢复"
+    var sound: String = "Ping"   // 遮罩首次弹出时播放的系统音效；空字符串=静音
 }
 
 func parseArgs() -> Config {
@@ -47,6 +48,10 @@ func parseArgs() -> Config {
             if i + 1 < args.count { c.label = args[i+1]; i += 1 }
         case "--no-label":
             c.label = ""
+        case "--sound":
+            if i + 1 < args.count { c.sound = args[i+1]; i += 1 }
+        case "--no-sound":
+            c.sound = ""
         default:
             break
         }
@@ -209,9 +214,18 @@ app.setActivationPolicy(.accessory)        // 不在 Dock 显示图标
 
 let window = makeOverlayWindow()
 
+var hasPlayedSound = false
+
 func syncFrame() {
     if let f = terminalWindowFrame() {
-        if window.isVisible == false { window.orderFrontRegardless() }
+        if window.isVisible == false {
+            window.orderFrontRegardless()
+            // 首次弹出时播放一声「叮」（系统音效，默认 Ping）
+            if !hasPlayedSound && !config.sound.isEmpty {
+                NSSound(named: NSSound.Name(config.sound))?.play()
+                hasPlayedSound = true
+            }
+        }
         window.setFrame(f, display: true)
     } else {
         // 找不到 Terminal 窗口（被关闭/最小化）→ 暂时隐藏，等它回来

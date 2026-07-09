@@ -1,0 +1,227 @@
+// cc-overlay.swift — Claude Code 停下时在 Terminal 窗口上覆盖浅绿色透明遮罩
+//
+// 行为：
+//   • 找到 Terminal.app 最前面的窗口，用浅绿色半透明无边框窗口覆盖它
+//   • 跟随 Terminal 窗口移动 / 缩放（0.3s 轮询）
+//   • 点击遮罩任意位置 → 立即关闭退出（用户「点击窗口恢复正常」）
+//   • PID 文件 ~/.claude/cc-overlay.pid：去重 + 供外部 hook 关闭
+//   • 收到 SIGTERM/SIGHUP/SIGINT → 优雅退出并清理 PID 文件
+//
+// 用法：
+//   cc-overlay [--alpha 0.22] [--rgb 0.30,0.95,0.40] [--label "Claude Code 已停下 · 点击恢复"]
+//
+// 编译：
+//   swiftc -O cc-overlay.swift -o cc-overlay -framework Cocoa
+
+import Cocoa
+import Foundation
+
+// MARK: - 全局配置 / 常量
+
+let home = NSHomeDirectory()
+let pidFile = (home as NSString).appendingPathComponent(".claude/cc-overlay.pid")
+
+struct Config {
+    var alpha: Double = 0.22
+    var r: Double = 0.30
+    var g: Double = 0.95
+    var b: Double = 0.40
+    var label: String = "Claude Code 已停下 · 点击任意处恢复"
+}
+
+func parseArgs() -> Config {
+    var c = Config()
+    let args = CommandLine.arguments
+    var i = 1
+    while i < args.count {
+        let a = args[i]
+        switch a {
+        case "--alpha":
+            if i + 1 < args.count, let v = Double(args[i+1]) { c.alpha = v; i += 1 }
+        case "--rgb":
+            if i + 1 < args.count {
+                let parts = args[i+1].split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                if parts.count == 3 { c.r = parts[0]; c.g = parts[1]; c.b = parts[2]; i += 1 }
+            }
+        case "--label":
+            if i + 1 < args.count { c.label = args[i+1]; i += 1 }
+        case "--no-label":
+            c.label = ""
+        default:
+            break
+        }
+        i += 1
+    }
+    return c
+}
+
+let config = parseArgs()
+
+// MARK: - PID 管理 / 信号
+
+func writePid() {
+    try? String(ProcessInfo.processInfo.processIdentifier).write(toFile: pidFile, atomically: true, encoding: .utf8)
+}
+
+func cleanup() {
+    // 仅当 PID 文件里写的是自己才删，避免误删后启动的实例
+    if let s = try? String(contentsOfFile: pidFile, encoding: .utf8),
+       let p = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)),
+       p == ProcessInfo.processInfo.processIdentifier {
+        try? FileManager.default.removeItem(atPath: pidFile)
+    }
+}
+
+// 去重：若已有实例在跑，先 SIGTERM 让它退出
+func killExisting() {
+    guard let s = try? String(contentsOfFile: pidFile, encoding: .utf8),
+          let oldPid = Int32(s.trimmingCharacters(in: .whitespacesAndNewlines)),
+          kill(oldPid, 0) == 0 else { return }
+    kill(oldPid, SIGTERM)
+    for _ in 0..<30 {                       // 最多等 1.5s
+        if kill(oldPid, 0) != 0 { break }
+        usleep(50_000)
+    }
+    if kill(oldPid, 0) == 0 {               // 还不死，强杀
+        kill(oldPid, SIGKILL)
+        usleep(100_000)
+    }
+}
+
+// 信号 → 优雅退出（exit 是 async-signal-safe，atexit 会跑 cleanup）
+signal(SIGTERM) { _ in exit(0) }
+signal(SIGHUP)  { _ in exit(0) }
+signal(SIGINT)  { _ in exit(0) }
+atexit(cleanup)
+
+// MARK: - 找 Terminal 最前面窗口的 frame（NS 坐标系，左下原点）
+
+func dbg(_ s: String) {
+    guard ProcessInfo.processInfo.environment["CC_OVERLAY_DEBUG"] != nil else { return }
+    let line = "\(s)\n"
+    if let h = FileHandle(forWritingAtPath: "/tmp/cc-overlay.debug") {
+        h.seekToEndOfFile(); h.write(Data(line.utf8)); h.closeFile()
+    } else {
+        try? line.write(toFile: "/tmp/cc-overlay.debug", atomically: false, encoding: .utf8)
+    }
+}
+
+// Terminal.app 在中文系统下 owner 名是「终端」，英文系统是「Terminal」；iTerm 另算
+let terminalNames: Set<String> = ["Terminal", "终端", "iTerm2", "iTerm"]
+
+func terminalWindowFrame() -> NSRect? {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
+        dbg("terminalWindowFrame: CGWindowList 返回 nil（可能无屏幕录制权限）")
+        return nil
+    }
+    dbg("terminalWindowFrame: 窗口总数=\(list.count)")
+    for w in list {
+        guard let owner = w[kCGWindowOwnerName as String] as? String, terminalNames.contains(owner) else { continue }
+        guard let layer = w[kCGWindowLayer as String] as? Int, layer == 0 else { continue }   // 只要普通窗口
+        guard let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+              let cgX = b["X"], let cgY = b["Y"], let cgW = b["Width"], let cgH = b["Height"] else { continue }
+        let mainH = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+        // CGWindowList：左上原点；NSWindow：左下原点 → nsY = mainH - cgY - cgH
+        let rect = NSRect(x: cgX, y: mainH - cgY - cgH, width: cgW, height: cgH)
+        if rect.width > 50 && rect.height > 50 {
+            dbg("terminalWindowFrame: 命中 \(owner) 窗口 frame=\(rect) (mainH=\(mainH))")
+            return rect
+        }
+    }
+    dbg("terminalWindowFrame: 未找到终端普通窗口")
+    return nil
+}
+
+// MARK: - 遮罩视图（点击即退出）
+
+class OverlayView: NSView {
+    override var acceptsFirstResponder: Bool { false }
+    override func mouseDown(with event: NSEvent) {
+        NSApp.terminate(nil)
+    }
+    override func mouseDragged(with event: NSEvent) { /* 不响应拖拽 */ }
+}
+
+// MARK: - 窗口
+
+class OverlayWindow: NSWindow {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+    override var acceptsFirstResponder: Bool { false }
+}
+
+func makeOverlayWindow() -> OverlayWindow {
+    let w = OverlayWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+        styleMask: .borderless,
+        backing: .buffered,
+        defer: false)
+    w.isOpaque = false
+    w.hasShadow = false
+    w.backgroundColor = .clear
+    w.level = .floating
+    w.isMovable = false
+    w.isMovableByWindowBackground = false
+    w.ignoresMouseEvents = false
+    w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+    w.hidesOnDeactivate = false
+
+    let view = OverlayView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    view.wantsLayer = true
+    let layer = CALayer()
+    layer.backgroundColor = NSColor(srgbRed: CGFloat(config.r), green: CGFloat(config.g),
+                                    blue: CGFloat(config.b), alpha: CGFloat(config.alpha)).cgColor
+    view.layer = layer
+
+    if !config.label.isEmpty {
+        let label = NSTextField(labelWithString: config.label)
+        label.isEditable = false
+        label.isBordered = false
+        label.drawsBackground = false
+        label.alignment = .center
+        label.textColor = NSColor(calibratedWhite: 0.06, alpha: 0.85)
+        label.font = NSFont.systemFont(ofSize: 16, weight: .semibold)
+        label.sizeToFit()
+        let lw = label.fittingSize.width + 28
+        let lh = label.fittingSize.height + 12
+        label.frame = NSRect(x: (400 - lw) / 2, y: 300 - lh - 18, width: lw, height: lh)
+        // 给文字加一个更深的绿色底色块，提升可读性
+        let badge = NSView(frame: label.frame)
+        badge.wantsLayer = true
+        badge.layer?.backgroundColor = NSColor(srgbRed: CGFloat(config.r), green: CGFloat(config.g),
+                                               blue: CGFloat(config.b), alpha: CGFloat(min(config.alpha + 0.25, 0.85))).cgColor
+        badge.layer?.cornerRadius = 8
+        view.addSubview(badge)
+        view.addSubview(label)
+    }
+
+    w.contentView = view
+    return w
+}
+
+// MARK: - main
+
+killExisting()
+writePid()
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)        // 不在 Dock 显示图标
+
+let window = makeOverlayWindow()
+
+func syncFrame() {
+    if let f = terminalWindowFrame() {
+        if window.isVisible == false { window.orderFrontRegardless() }
+        window.setFrame(f, display: true)
+    } else {
+        // 找不到 Terminal 窗口（被关闭/最小化）→ 暂时隐藏，等它回来
+        if window.isVisible { window.orderOut(nil) }
+    }
+}
+
+syncFrame()
+
+// 跟随 Terminal 窗口移动 / 缩放
+Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in syncFrame() }
+
+NSApp.run()

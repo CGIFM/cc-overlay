@@ -27,3 +27,9 @@
 - 改 `cc-overlay.swift` 的 `terminalWindowFrame()`：窗口列表按 z-order 从前到后，只看第一个普通窗口（layer==0）—— 是 Terminal 才返回 frame，否则返回 nil → syncFrame 自动隐藏遮罩
 - 效果：Terminal 不在最前 → 遮罩隐藏（用户在别的窗口打字完全无感）；切回 Terminal → 0.3s 内重新变绿
 - 重新编译并部署 cc-overlay 二进制（旧版备份 `hooks/cc-overlay.bak.<ts>`）
+
+## 2026-07-10 遮罩绑定触发的窗口，不再跟别的 Terminal 窗口跑
+- 问题：开多个 Terminal 窗口时，遮罩总跟随「当前最前的 Terminal 窗口」，用户一切换它就跟过去，没钉在触发的那个窗口上
+- 改 `cc-overlay.swift`：新增全局 `boundWindowID`，首次显示时锁定当时最前的 Terminal 窗口的 windowID；之后只有该 windowID 恰好是最前窗口时才显示 → 钉住目标 + 不穿透 + 不跟跑
+- 绑定窗口被关闭/最小化则解绑，允许重新绑定下一个最前 Terminal 窗口
+- 重新编译部署（旧版备份 `hooks/cc-overlay.bak.<ts>`）

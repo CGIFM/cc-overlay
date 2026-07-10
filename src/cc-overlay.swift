@@ -114,36 +114,64 @@ func dbg(_ s: String) {
 // Terminal.app 在中文系统下 owner 名是「终端」，英文系统是「Terminal」；iTerm 另算
 let terminalNames: Set<String> = ["Terminal", "终端", "iTerm2", "iTerm"]
 
+// 绑定的目标窗口 ID：首次显示时锁定「当时最前的 Terminal 窗口」，之后只跟随它
+// 这样遮罩钉在触发的那个窗口上，不会因用户切到别的 Terminal 窗口而跟过去
+var boundWindowID: CGWindowID? = nil
+
 func terminalWindowFrame() -> NSRect? {
     guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
         dbg("terminalWindowFrame: CGWindowList 返回 nil（可能无屏幕录制权限）")
         return nil
     }
-    dbg("terminalWindowFrame: 窗口总数=\(list.count)")
-    // 窗口列表按 z-order 从前到后排。只看第一个普通窗口（layer==0）：
-    //   若它属于 Terminal → Terminal 在最前，返回其 frame；
-    //   否则（最前是别的 app）→ Terminal 被遮挡，返回 nil → syncFrame 隐藏遮罩，绝不穿透到别的窗口之上
+    // 找最前的普通窗口（layer==0，z-order 第一个）；同时检查绑定窗口是否还活着
+    var frontID: CGWindowID? = nil
+    var frontOwner: String? = nil
+    var frontDict: [String: Any]? = nil
+    var boundAlive = false
     for w in list {
-        guard let layer = w[kCGWindowLayer as String] as? Int else { continue }
-        if layer != 0 { continue }   // 跳过非普通窗口（本遮罩 floating 层、菜单栏、Dock 等）
-        guard let owner = w[kCGWindowOwnerName as String] as? String else { return nil }
-        if !terminalNames.contains(owner) {
-            dbg("terminalWindowFrame: 最前普通窗口是「\(owner)」非终端 → 被遮挡，不显示遮罩")
+        guard let layer = w[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
+        guard let wid = w[kCGWindowNumber as String] as? CGWindowID else { continue }
+        if frontID == nil {
+            frontID = wid
+            frontOwner = w[kCGWindowOwnerName as String] as? String
+            frontDict = w
+        }
+        if let bound = boundWindowID, wid == bound { boundAlive = true }
+    }
+    dbg("terminalWindowFrame: 窗口总数=\(list.count) bound=\(boundWindowID.map { "\($0)" } ?? "nil") front=\(frontOwner ?? "无")")
+
+    // 绑定窗口已关闭/最小化 → 解绑，允许重新绑定
+    if boundWindowID != nil && !boundAlive {
+        dbg("terminalWindowFrame: 绑定窗口已消失，解绑")
+        boundWindowID = nil
+    }
+
+    // 未绑定 → 锁定当前最前的 Terminal 窗口
+    if boundWindowID == nil {
+        if let owner = frontOwner, terminalNames.contains(owner), let id = frontID {
+            boundWindowID = id
+            dbg("terminalWindowFrame: 绑定最前 \(owner) 窗口 id=\(id)")
+        } else {
+            // 最前不是 Terminal（被别的 app 挡或无 Terminal）→ 不显示，绝不穿透
             return nil
         }
-        // 最前的普通窗口就是 Terminal
-        guard let b = w[kCGWindowBounds as String] as? [String: CGFloat],
-              let cgX = b["X"], let cgY = b["Y"], let cgW = b["Width"], let cgH = b["Height"] else { return nil }
-        let mainH = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
-        // CGWindowList：左上原点；NSWindow：左下原点 → nsY = mainH - cgY - cgH
-        let rect = NSRect(x: cgX, y: mainH - cgY - cgH, width: cgW, height: cgH)
-        if rect.width > 50 && rect.height > 50 {
-            dbg("terminalWindowFrame: 命中最前的 \(owner) 窗口 frame=\(rect) (mainH=\(mainH))")
-            return rect
-        }
+    }
+
+    // 只有「绑定窗口恰好是最前窗口」时才显示：既钉住目标，又不穿透到别的窗口之上
+    guard let bound = boundWindowID, let fid = frontID, bound == fid, let dict = frontDict else {
+        dbg("terminalWindowFrame: 绑定窗口不在最前 → 隐藏（不跟别的窗口跑）")
         return nil
     }
-    dbg("terminalWindowFrame: 没有任何普通窗口")
+
+    guard let b = dict[kCGWindowBounds as String] as? [String: CGFloat],
+          let cgX = b["X"], let cgY = b["Y"], let cgW = b["Width"], let cgH = b["Height"] else { return nil }
+    let mainH = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+    // CGWindowList：左上原点；NSWindow：左下原点 → nsY = mainH - cgY - cgH
+    let rect = NSRect(x: cgX, y: mainH - cgY - cgH, width: cgW, height: cgH)
+    if rect.width > 50 && rect.height > 50 {
+        dbg("terminalWindowFrame: 显示在绑定窗口 \(bound) frame=\(rect) (mainH=\(mainH))")
+        return rect
+    }
     return nil
 }
 

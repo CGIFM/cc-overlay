@@ -120,20 +120,30 @@ func terminalWindowFrame() -> NSRect? {
         return nil
     }
     dbg("terminalWindowFrame: 窗口总数=\(list.count)")
+    // 窗口列表按 z-order 从前到后排。只看第一个普通窗口（layer==0）：
+    //   若它属于 Terminal → Terminal 在最前，返回其 frame；
+    //   否则（最前是别的 app）→ Terminal 被遮挡，返回 nil → syncFrame 隐藏遮罩，绝不穿透到别的窗口之上
     for w in list {
-        guard let owner = w[kCGWindowOwnerName as String] as? String, terminalNames.contains(owner) else { continue }
-        guard let layer = w[kCGWindowLayer as String] as? Int, layer == 0 else { continue }   // 只要普通窗口
+        guard let layer = w[kCGWindowLayer as String] as? Int else { continue }
+        if layer != 0 { continue }   // 跳过非普通窗口（本遮罩 floating 层、菜单栏、Dock 等）
+        guard let owner = w[kCGWindowOwnerName as String] as? String else { return nil }
+        if !terminalNames.contains(owner) {
+            dbg("terminalWindowFrame: 最前普通窗口是「\(owner)」非终端 → 被遮挡，不显示遮罩")
+            return nil
+        }
+        // 最前的普通窗口就是 Terminal
         guard let b = w[kCGWindowBounds as String] as? [String: CGFloat],
-              let cgX = b["X"], let cgY = b["Y"], let cgW = b["Width"], let cgH = b["Height"] else { continue }
+              let cgX = b["X"], let cgY = b["Y"], let cgW = b["Width"], let cgH = b["Height"] else { return nil }
         let mainH = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
         // CGWindowList：左上原点；NSWindow：左下原点 → nsY = mainH - cgY - cgH
         let rect = NSRect(x: cgX, y: mainH - cgY - cgH, width: cgW, height: cgH)
         if rect.width > 50 && rect.height > 50 {
-            dbg("terminalWindowFrame: 命中 \(owner) 窗口 frame=\(rect) (mainH=\(mainH))")
+            dbg("terminalWindowFrame: 命中最前的 \(owner) 窗口 frame=\(rect) (mainH=\(mainH))")
             return rect
         }
+        return nil
     }
-    dbg("terminalWindowFrame: 未找到终端普通窗口")
+    dbg("terminalWindowFrame: 没有任何普通窗口")
     return nil
 }
 

@@ -47,7 +47,7 @@ macOS 系统音效可选：`Glass` / `Ping` / `Tink` / `Bell` / `Hero` / `Pop` /
 
 ## 原理
 
-- `cc-overlay`（Swift/Cocoa）：`CGWindowListCopyWindowInfo` 找 Terminal 最前窗口 → 覆盖 borderless 透明窗口（level=.floating）→ 0.3s 跟随移动 → 点击 `NSApp.terminate` 退出
+- `cc-overlay`（Swift/Cocoa）：`CGWindowListCopyWindowInfo` 只在最前普通窗口是 Terminal 时才覆盖 borderless 透明窗口（level=.floating，0.3s 轮询）→ Terminal 被别的窗口遮挡时自动隐藏，绝不穿透到上层冒绿 → 点击 `NSApp.terminate` 退出
 - `cc-focus.sh`（Stop/Notification hook）：仅启动遮罩（**不抢焦点**——不置顶/不切 tab/不通知）；遮罩程序自己用 CGWindowList 定位 Terminal 窗口，无需 Terminal 在最前面
 - `cc-overlay-stop.sh`（UserPromptSubmit hook）：发消息时关遮罩（兜底，主路径是点击关闭）
 

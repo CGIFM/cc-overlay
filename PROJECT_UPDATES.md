@@ -21,3 +21,9 @@
 - 技术依据：`cc-overlay.swift` 的 `terminalWindowFrame()` 用 CGWindowList 遍历屏幕窗口找 Terminal，本身不依赖 Terminal 在最前面，故删除置顶不影响遮罩定位
 - notification 与 stop 模式行为统一为「只弹遮罩+叮声」
 - 部署：旧版备份为 `~/.claude/hooks/cc-focus.sh.bak.<ts>`，新版已同步
+
+## 2026-07-10 修复遮罩穿透到遮挡窗口之上
+- 问题：遮罩为 .floating 层级，Terminal 被别的窗口挡住时，绿遮罩会穿透到上层冒出绿色，打扰正在用其他窗口的用户
+- 改 `cc-overlay.swift` 的 `terminalWindowFrame()`：窗口列表按 z-order 从前到后，只看第一个普通窗口（layer==0）—— 是 Terminal 才返回 frame，否则返回 nil → syncFrame 自动隐藏遮罩
+- 效果：Terminal 不在最前 → 遮罩隐藏（用户在别的窗口打字完全无感）；切回 Terminal → 0.3s 内重新变绿
+- 重新编译并部署 cc-overlay 二进制（旧版备份 `hooks/cc-overlay.bak.<ts>`）

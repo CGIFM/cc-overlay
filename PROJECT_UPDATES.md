@@ -14,3 +14,10 @@
 - `build.sh`：编译 cc-overlay + installer，组装 `.app`（Info.plist + Resources），`hdiutil` 打 dmg
 - 测试通过：卸载 / 安装 / 幂等 / hook 触发 / GUI 窗口弹出
 - 开源到 GitHub（CGIFM/cc-overlay），Release 挂 dmg
+
+## 2026-07-10 改为「不抢焦点」
+- 用户反馈：原实现 cc 停下时会把 Terminal tab 置顶 + activate + 弹系统通知，正打字时打断思路
+- 重写 `cc-focus.sh`（101 → 31 行）：删除置顶/切tab/activate/系统通知/沿父进程链找 tty 等所有抢焦点逻辑，只保留「启动遮罩 + 叮声 + 总开关 + 日志」
+- 技术依据：`cc-overlay.swift` 的 `terminalWindowFrame()` 用 CGWindowList 遍历屏幕窗口找 Terminal，本身不依赖 Terminal 在最前面，故删除置顶不影响遮罩定位
+- notification 与 stop 模式行为统一为「只弹遮罩+叮声」
+- 部署：旧版备份为 `~/.claude/hooks/cc-focus.sh.bak.<ts>`，新版已同步

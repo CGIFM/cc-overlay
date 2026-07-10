@@ -13,7 +13,7 @@ CC Overlay 让终端在 claude 停下时**直接变绿**，想忽略都难。
 - Claude 停下（回合结束 / 权限确认 / 60s idle）→ 终端窗口罩浅绿色半透明遮罩 + 一声「叮」
 - **点击遮罩任意位置 → 恢复**（或直接发下一条消息，自动关闭）
 - 遮罩跟随终端窗口移动，只盖终端，不影响其他窗口
-- 同时把所在 Terminal tab 置顶 + 系统通知（权限/idle 时）
+- **绝不抢焦点**：不置顶、不切 tab、不激活 Terminal、不弹系统通知——你在别的窗口打字完全不被打断，切回终端看到一片绿就知道 cc 等你了
 
 ## 安装（一键 dmg）
 
@@ -48,7 +48,7 @@ macOS 系统音效可选：`Glass` / `Ping` / `Tink` / `Bell` / `Hero` / `Pop` /
 ## 原理
 
 - `cc-overlay`（Swift/Cocoa）：`CGWindowListCopyWindowInfo` 找 Terminal 最前窗口 → 覆盖 borderless 透明窗口（level=.floating）→ 0.3s 跟随移动 → 点击 `NSApp.terminate` 退出
-- `cc-focus.sh`（Stop/Notification hook）：沿父进程链找 claude tty → 置顶 Terminal tab → 启动遮罩
+- `cc-focus.sh`（Stop/Notification hook）：仅启动遮罩（**不抢焦点**——不置顶/不切 tab/不通知）；遮罩程序自己用 CGWindowList 定位 Terminal 窗口，无需 Terminal 在最前面
 - `cc-overlay-stop.sh`（UserPromptSubmit hook）：发消息时关遮罩（兜底，主路径是点击关闭）
 
 **关键坑**：中文系统下 Terminal.app 窗口 owner 名是「终端」而非 `Terminal`，代码匹配 `["Terminal", "终端", "iTerm2", "iTerm"]`。

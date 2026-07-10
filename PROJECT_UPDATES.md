@@ -33,3 +33,10 @@
 - 改 `cc-overlay.swift`：新增全局 `boundWindowID`，首次显示时锁定当时最前的 Terminal 窗口的 windowID；之后只有该 windowID 恰好是最前窗口时才显示 → 钉住目标 + 不穿透 + 不跟跑
 - 绑定窗口被关闭/最小化则解绑，允许重新绑定下一个最前 Terminal 窗口
 - 重新编译部署（旧版备份 `hooks/cc-overlay.bak.<ts>`）
+
+## 2026-07-10 遮罩绑定触发的窗口（tty→bounds→windowID），不再盖错窗口
+- 问题：上一版遮罩启动时绑定「当前最前的 Terminal 窗口」，cc 在后台停下时会错绑到焦点窗口，而非真正停下的窗口
+- `cc-focus.sh` 恢复沿父进程链找 claude 的 tty（只读 ps，不抢焦点），用 AppleScript 查该 tty 所在 Terminal 窗口的 bounds，通过 `--bind-bounds` 传给遮罩
+- `cc-overlay.swift` 加 `--bind-bounds` 参数：启动时按传入 bounds 精确匹配（5px 容差）出目标窗口 windowID 并绑定；匹配不到回退最前 Terminal
+- 修 Swift 编译错：NSRect `.x/.y` 在新版 Swift 改名为 `.minX/.minY`
+- 效果：遮罩准确盖在跑 cc 停下的那个窗口上，不再随便盖焦点窗口

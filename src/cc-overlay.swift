@@ -28,6 +28,7 @@ struct Config {
     var b: Double = 0.40
     var label: String = "Claude Code 已停下 · 点击任意处恢复"
     var sound: String = "Ping"   // 遮罩首次弹出时播放的系统音效；空字符串=静音
+    var bindBounds: NSRect? = nil // --bind-bounds "l,t,r,b"：按 bounds 精确匹配触发的窗口（由 cc-focus.sh 传入）
 }
 
 func parseArgs() -> Config {
@@ -52,6 +53,15 @@ func parseArgs() -> Config {
             if i + 1 < args.count { c.sound = args[i+1]; i += 1 }
         case "--no-sound":
             c.sound = ""
+        case "--bind-bounds":
+            if i + 1 < args.count {
+                let parts = args[i+1].split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                if parts.count == 4 {
+                    // AppleScript bounds {left, top, right, bottom}（屏幕坐标，左上原点）→ 存成 X,Y,W,H 用于和 CGWindowBounds 比对
+                    c.bindBounds = NSRect(x: parts[0], y: parts[1], width: parts[2] - parts[0], height: parts[3] - parts[1])
+                    i += 1
+                }
+            }
         default:
             break
         }
@@ -146,13 +156,30 @@ func terminalWindowFrame() -> NSRect? {
         boundWindowID = nil
     }
 
-    // 未绑定 → 锁定当前最前的 Terminal 窗口
+    // 未绑定 → 确定目标窗口：优先按 --bind-bounds 精确匹配「触发窗口」，匹配不到再回退到最前 Terminal 窗口
     if boundWindowID == nil {
-        if let owner = frontOwner, terminalNames.contains(owner), let id = frontID {
+        var targetID: CGWindowID? = nil
+        if let bb = config.bindBounds {
+            for w in list {
+                guard let owner = w[kCGWindowOwnerName as String] as? String, terminalNames.contains(owner) else { continue }
+                guard let layer = w[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
+                guard let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+                      let cgX = b["X"], let cgY = b["Y"], let cgW = b["Width"], let cgH = b["Height"] else { continue }
+                if abs(cgX - bb.minX) < 5 && abs(cgY - bb.minY) < 5 &&
+                   abs(cgW - bb.width) < 5 && abs(cgH - bb.height) < 5 {
+                    targetID = w[kCGWindowNumber as String] as? CGWindowID
+                    break
+                }
+            }
+            dbg("terminalWindowFrame: 按 bounds 匹配 → \(targetID.map { "\($0)" } ?? "未匹配")")
+        }
+        if targetID == nil, let owner = frontOwner, terminalNames.contains(owner), let id = frontID {
+            targetID = id
+            dbg("terminalWindowFrame: 回退绑定最前 \(owner) 窗口 id=\(id)")
+        }
+        if let id = targetID {
             boundWindowID = id
-            dbg("terminalWindowFrame: 绑定最前 \(owner) 窗口 id=\(id)")
         } else {
-            // 最前不是 Terminal（被别的 app 挡或无 Terminal）→ 不显示，绝不穿透
             return nil
         }
     }

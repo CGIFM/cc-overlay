@@ -48,7 +48,7 @@ macOS 系统音效可选：`Glass` / `Ping` / `Tink` / `Bell` / `Hero` / `Pop` /
 ## 原理
 
 - `cc-overlay`（Swift/Cocoa）：首次显示时绑定触发的那个 Terminal 窗口的 `windowID`，之后只跟随它；绑定窗口不在最前时自动隐藏（既不穿透到别的窗口，也不跟其他 Terminal 窗口跑），切回该窗口 0.3s 内恢复 → 点击 `NSApp.terminate` 退出
-- `cc-focus.sh`（Stop/Notification hook）：仅启动遮罩（**不抢焦点**——不置顶/不切 tab/不通知）；遮罩程序自己用 CGWindowList 定位 Terminal 窗口，无需 Terminal 在最前面
+- `cc-focus.sh`（Stop/Notification hook）：沿父进程链找 claude 的 tty → AppleScript 查该 tty 所在 Terminal 窗口的 bounds（只读，**不抢焦点**）→ 传给遮罩 `--bind-bounds`，遮罩据此绑定正确的 windowID
 - `cc-overlay-stop.sh`（UserPromptSubmit hook）：发消息时关遮罩（兜底，主路径是点击关闭）
 
 **关键坑**：中文系统下 Terminal.app 窗口 owner 名是「终端」而非 `Terminal`，代码匹配 `["Terminal", "终端", "iTerm2", "iTerm"]`。
